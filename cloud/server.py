@@ -14,6 +14,68 @@ ticket=None
 active=None
 verified=None
 lock=asyncio.Lock()
+import tempfile, signal
+manual=None
+profile=None
+def manual_live():
+    return manual is not None and manual.returncode is None
+
+async def close_manual():
+    global manual,profile,ticket
+    if manual is None:return
+    ticket=None
+    if active is not None:await active.close()
+    try:
+        os.killpg(manual.pid,signal.SIGTERM)
+        try:await asyncio.wait_for(manual.wait(),4)
+        except asyncio.TimeoutError:pass
+        os.killpg(manual.pid,signal.SIGKILL)
+    except ProcessLookupError:pass
+    await manual.wait()
+    manual=None
+    if profile:
+        profile.cleanup()
+        profile=None
+
+async def start_manual():
+    global manual,profile
+    if manual_live():return
+    await close_manual()
+    profile=tempfile.TemporaryDirectory(prefix='ox-manual-',ignore_cleanup_errors=True)
+    manual=await asyncio.create_subprocess_exec('/usr/bin/chromium',
+        '--user-data-dir='+profile.name,'--no-first-run','--no-default-browser-check',
+        '--window-position=0,0','--window-size=1024,768','--disable-dev-shm-usage',
+        '--disable-gpu','--no-sandbox','--incognito','about:blank',
+        start_new_session=True,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL,
+        env={'DISPLAY':os.environ.get('DISPLAY',':99'),'HOME':profile.name,'PATH':'/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8'})
+    await asyncio.sleep(1.5)
+    if not manual_live():
+        await close_manual()
+        raise web.HTTPServiceUnavailable(text='Chromium เปิดไม่สำเร็จ')
+
+async def audit():
+    # A new, short-lived context. The operator cannot pass a target or a profile.
+    target='https://24pay.lol/'
+    engine=await pw.chromium.launch(executable_path='/usr/bin/chromium',headless=True,
+        args=['--disable-dev-shm-usage','--disable-gpu'])
+    try:
+        ctx=await engine.new_context(service_workers='block',accept_downloads=False,viewport={'width':390,'height':844})
+        async def allow(route):
+            r=route.request
+            if r.method=='GET' and r.url.startswith(target) and r.resource_type in ('document','stylesheet','script','fetch'):
+                await route.continue_()
+            else:await route.abort()
+        await ctx.route('**/*',allow)
+        page=await ctx.new_page()
+        result=await page.goto(target,wait_until='domcontentloaded',timeout=18000)
+        if not result:raise web.HTTPBadGateway(text='เปิดหน้า 24pay.lol ไม่สำเร็จ')
+        try:await page.locator('#login:visible, #install:visible').first.wait_for(timeout=4500)
+        except Error:pass
+        return {'http':result.status,'login':await page.locator('#login').first.is_visible(),
+                'install':await page.locator('#install').first.is_visible(),
+                'mobile':await page.evaluate('document.documentElement.scrollWidth<=innerWidth')}
+    finally:await engine.close()
+
 def gemini(p):
     u=urlsplit(p.url)
     return u.scheme=='https' and u.hostname==HOST
@@ -61,6 +123,27 @@ async def control(req):
     if lock.locked():raise web.HTTPTooManyRequests(text='กำลังประมวลผล')
     async with lock:
         op=req.match_info['op']
+        if manual is not None and not manual_live():await close_manual()
+        if op=='modes':
+            return web.json_response({'manual':manual_live(),'legacy':bool(browser and browser.is_connected())})
+        if op=='endmanual':
+            await close_manual()
+            return web.json_response({'ok':True})
+        if op in ('manual','audit'):
+            if browser and browser.is_connected():
+                raise web.HTTPConflict(text='ปิดเบราว์เซอร์ API รุ่นเดิมก่อนเพื่อคืนหน่วยความจำ')
+            if active is not None:raise web.HTTPConflict(text='ปิดหน้าควบคุมเดิมก่อน')
+            if op=='audit':
+                if manual_live():raise web.HTTPConflict(text='กดปิด Remote และล้างเซสชันก่อนตรวจเว็บ')
+                await close_manual()
+                return web.json_response(await audit())
+            ticket=None
+            await start_manual()
+            ticket=(secrets.token_urlsafe(32),time.monotonic()+90)
+            return web.json_response({'ticket':ticket[0]})
+        if manual is not None:
+            if op=='status':return web.json_response({'live':False})
+            raise web.HTTPConflict(text='ปิด Remote และล้างเซสชันก่อนใช้งานโหมดอื่น')
         if op=='reset':
             ticket=verified=None
             if active:await active.close()
@@ -132,8 +215,9 @@ async def lifecycle(app):
     global pw
     async with async_playwright() as pw:
         yield
+        await close_manual()
         if browser:await browser.close()
-async def health(req):return web.json_response({'ok':True})
+async def health(req):return web.json_response({'ok':True,'version':'2.1'})
 async def view(req):return web.FileResponse('view.html')
 app=web.Application(middlewares=[protect])
 app.cleanup_ctx.append(lifecycle)

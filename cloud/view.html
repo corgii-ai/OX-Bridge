@@ -1,6 +1,6 @@
 <!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OX · Cloud Browser</title>
 <style>body{margin:0;background:#12272c;color:white;font:15px system-ui}header{display:flex;align-items:center;gap:10px;padding:8px;flex-wrap:wrap}button{background:#c8f7db;padding:10px;border:0;border-radius:9px}#screen{height:calc(100dvh - 100px)}textarea{position:absolute;left:-5000px}</style>
-<header><span id="status">กำลังเปิด AiPASS…</span><button id="keys">คีย์บอร์ด</button><button id="done">เสร็จแล้ว</button></header>
+<header><span id="status">กำลังเปิดหน้าควบคุม…</span><button id="keys">คีย์บอร์ด</button><button id="done">เสร็จแล้ว</button></header>
 <div id="screen"></div><textarea id="kbd" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
 <script type="module">
 import RFB from '/rfb.js'
@@ -13,7 +13,7 @@ ws.onopen=()=>{
  ws.send(ticket)
  r=new RFB(document.querySelector('#screen'),ws,{shared:false})
  r.scaleViewport=true
- r.addEventListener('connect',()=>status.textContent='ตรวจโดเมนก่อนล็อกอิน • เปิด Gemini แล้วกดเสร็จแล้ว')
+ r.addEventListener('connect',()=>status.textContent='ควบคุมด้วยตัวเอง • 10 นาที • ปิดเซสชันที่ Dashboard')
  r.addEventListener('disconnect',()=>status.textContent='ปิดหน้าควบคุมแล้ว กลับ Dashboard เพื่อทดสอบ')
 }
 document.querySelector('#keys').onclick=()=>kbd.focus()
