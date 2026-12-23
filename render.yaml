@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: ox-bridge-personal
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: cloud
+    dockerfilePath: ./Dockerfile
+    autoDeployTrigger: off
+    healthCheckPath: /healthz
+    envVars:
+      - key: OX_SECRET
+        generateValue: true
